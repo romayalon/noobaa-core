@@ -15,6 +15,7 @@ const { BucketDiff } = require('../../server/utils/bucket_diff');
 const { BG_TASK_QUEUES } = require('./bg_queues_utils');
 const { MessageQueueType } = require('../../util/message_queue_client');
 const message_queue_client = require('../../util/message_queue_client');
+const { BG_WORKERS_MODES, get_bg_workers_mode } = require('./bg_workers_utils');
 
 /**
  * @typedef {{
@@ -277,9 +278,10 @@ class ReplicationScanner {
      * @param {string} replication_id
      * @param {string} rule_id
      * @param {string} src_cont_token
+     * @param {string} report_id
      * @returns {Promise<{ had_copy_errors: boolean }>} had_copy_errors is true when at least one object in the diff was not copied
      */
-    async _execute(src_bucket, dst_bucket, keys_diff_map, replication_id, rule_id, src_cont_token) {
+    async _execute(src_bucket, dst_bucket, keys_diff_map, replication_id, rule_id, src_cont_token, report_id) {
         let copy_res = { num_of_objects: 0, size_of_objects: 0 };
         let had_copy_errors = false;
         const has_work = Object.keys(keys_diff_map).length;
@@ -294,7 +296,26 @@ class ReplicationScanner {
             // update the prometheus metrics from the diff this call copied
             const { rule_status, bucket_status } = replication_utils.get_rule_and_bucket_status(
                 rule_id, src_cont_token, keys_diff_map, copy_res);
-            replication_utils.update_replication_prom_report(src_bucket.name, replication_id, rule_status, bucket_status);
+            if (get_bg_workers_mode() === BG_WORKERS_MODES.EXECUTOR) {
+                // An executor does not own the core report. Send this chunk's numbers to the default
+                // background process, which sums every executor's report for the rule and publishes it.
+                // A failed metrics report self-heals next cycle, so it must not fail the copy work.
+                try {
+                    await replication_utils.send_replication_metrics(this.client, {
+                        replication_id,
+                        rule_id,
+                        bucket_name: src_bucket.name,
+                        report_id,
+                        last_cycle_start: status && status.last_cycle_start,
+                        rule_status,
+                        bucket_status,
+                    });
+                } catch (err) {
+                    dbg.error('replication_scanner: failed to send replication metrics for rule', rule_id, err);
+                }
+            } else {
+                replication_utils.update_replication_prom_report(src_bucket.name, replication_id, rule_status, bucket_status);
+            }
             had_copy_errors = rule_status.last_cycle_error_writes_num > 0;
         }
         return { had_copy_errors };
