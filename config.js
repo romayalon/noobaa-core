@@ -868,7 +868,7 @@ config.REPLICATION_QUEUE_RETRY_LIMIT = 0;
 config.REPLICATION_QUEUE_DEAD_RETENTION_MS = 24 * 60 * 60 * 1000;
 config.REPLICATION_QUEUE_RETRY_DELAY_MS = 1000;
 // change to 'postgres' to enable replication queue in postgres, or 'none' to disable it
-config.REPLICATION_QUEUE_TYPE = 'none';
+config.REPLICATION_QUEUE_TYPE = 'postgres';
 
 ////////////////////////////////
 //      BUCKET LOGGING        //
